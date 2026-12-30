@@ -1,0 +1,22 @@
+(baazora) {
+	root * /var/www/html/public
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Fallback only: Laravel sends its own policy with a per-request nonce.
+		?Content-Security-Policy "default-src 'self'; img-src 'self' data: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+		-Server
+		-X-Powered-By
+	}
+
+	# The certificate check is for Caddy only, never for the public.
+	@internal path /internal /internal/* /index.php/*
+	respond @internal 404
+
+	php_fastcgi app:9000
+	file_server
+}

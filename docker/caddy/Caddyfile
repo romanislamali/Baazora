@@ -1,0 +1,11 @@
+# Development: plain HTTP on any host, e.g. http://demo.baazora.localhost:8080
+{
+	auto_https off
+	admin off
+}
+
+import common.caddy
+
+:8080 {
+	import baazora
+}

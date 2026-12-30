@@ -1,0 +1,88 @@
+# Development stack. Only Caddy is published, and only on localhost.
+name: baazora
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/php/Dockerfile
+    args:
+      APP_UID: ${APP_UID:-1000}
+      APP_GID: ${APP_GID:-1000}
+  image: baazora-app:dev
+  volumes:
+    - .:/var/www/html
+  depends_on:
+    mysql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    volumes:
+      - ./docker/caddy:/etc/caddy:ro
+      - ./public:/var/www/html/public:ro
+      - caddy_data:/data
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  app:
+    <<: *app
+
+  worker:
+    <<: *app
+    command: php artisan queue:work redis --tries=3 --backoff=10 --max-time=3600
+
+  mysql:
+    image: mysql:9.7
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:?copy .env.example to .env}
+      MYSQL_USER: ${DB_USERNAME:?}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP, so the temporary socket-only server used during init does not count.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.8
+    # volatile-lru only evicts keys with a TTL, so queued jobs are never dropped.
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?}", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Builds CSS and JavaScript: docker compose run --rm node npm run build
+  node:
+    image: node:24-alpine
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    working_dir: /app
+    environment:
+      npm_config_cache: /tmp/npm
+    volumes:
+      - .:/app
+    profiles: [tools]
+
+volumes:
+  caddy_data:
+  mysql_data:
+  redis_data:
